@@ -17,8 +17,8 @@ export const getBoard = query({
 
     // Check if user has access
     const user = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.eq("email", identity.email!))
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
       .first();
 
     if (!user) {
@@ -47,8 +47,8 @@ export const getUserBoards = query({
     }
 
     const user = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.eq("email", identity.email!))
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
       .first();
 
     if (!user) {
@@ -103,8 +103,8 @@ export const createBoard = mutation({
     }
 
     const user = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.eq("email", identity.email!))
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
       .first();
 
     if (!user) {
@@ -154,8 +154,8 @@ export const updateBoard = mutation({
     }
 
     const user = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.eq("email", identity.email!))
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
       .first();
 
     if (!user) {
@@ -211,8 +211,8 @@ export const deleteBoard = mutation({
     }
 
     const user = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.eq("email", identity.email!))
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
       .first();
 
     if (!user) {
@@ -257,8 +257,8 @@ export const addCollaborator = mutation({
     }
 
     const user = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.eq("email", identity.email!))
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
       .first();
 
     if (!user) {
@@ -276,8 +276,8 @@ export const addCollaborator = mutation({
     }
 
     const collaboratorUser = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.eq("email", args.email))
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", args.email))
       .first();
 
     if (!collaboratorUser) {
@@ -300,7 +300,7 @@ export const addCollaborator = mutation({
 export const removeCollaborator = mutation({
   args: {
     boardId: v.id("boards"),
-    userId: v.id("users"),
+    userId: v.id("user"),
   },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
@@ -309,8 +309,8 @@ export const removeCollaborator = mutation({
     }
 
     const user = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.eq("email", identity.email!))
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
       .first();
 
     if (!user) {
@@ -330,10 +330,277 @@ export const removeCollaborator = mutation({
     }
 
     await ctx.db.patch(args.boardId, {
-      collaborators: board.collaborators.filter((id) => id !== args.userId),
+      collaborators: (board.collaborators as string[]).filter(
+        (id) => id !== args.userId,
+      ),
       updatedAt: Date.now(),
     });
 
     return await ctx.db.get(args.boardId);
+  },
+});
+
+// Dashboard queries
+export const getDashboardStats = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      return { totalBoards: 0, collaborators: 0, recentActivity: 0 };
+    }
+
+    const user = await ctx.db
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
+      .first();
+
+    if (!user) {
+      return { totalBoards: 0, collaborators: 0, recentActivity: 0 };
+    }
+
+    // Get user's boards
+    const ownedBoards = await ctx.db
+      .query("boards")
+      .withIndex("ownerId", (q) => q.eq("ownerId", user._id))
+      .collect();
+
+    // Count unique collaborators across all boards
+    const allCollaborators = new Set<string>();
+    for (const board of ownedBoards) {
+      for (const collaboratorId of board.collaborators) {
+        allCollaborators.add(collaboratorId);
+      }
+    }
+
+    // Get recent activity (boards updated in last 7 days)
+    const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const recentBoards = ownedBoards.filter(
+      (board) => board.updatedAt > oneWeekAgo,
+    );
+
+    return {
+      totalBoards: ownedBoards.length,
+      collaborators: allCollaborators.size,
+      recentActivity: recentBoards.length,
+    };
+  },
+});
+
+export const getRecentBoards = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      return [];
+    }
+
+    const user = await ctx.db
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
+      .first();
+
+    if (!user) {
+      return [];
+    }
+
+    // Get user's boards sorted by updatedAt
+    const ownedBoards = await ctx.db
+      .query("boards")
+      .withIndex("ownerId", (q) => q.eq("ownerId", user._id))
+      .order("desc")
+      .take(args.limit || 5);
+
+    return ownedBoards;
+  },
+});
+
+// Star/unstar board mutations
+export const starBoard = mutation({
+  args: { boardId: v.id("boards") },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      throw new Error("Not authenticated");
+    }
+
+    const user = await ctx.db
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
+      .first();
+
+    if (!user) {
+      throw new Error("User not found");
+    }
+
+    const board = await ctx.db.get(args.boardId);
+    if (!board) {
+      throw new Error("Board not found");
+    }
+
+    // Check if user has access to the board
+    const hasAccess =
+      board.ownerId === user._id ||
+      board.collaborators.includes(user._id) ||
+      board.isPublic;
+
+    if (!hasAccess) {
+      throw new Error("Access denied");
+    }
+
+    // Check if already starred
+    const existingStar = await ctx.db
+      .query("userStars")
+      .withIndex("userId_boardId", (q) =>
+        q.eq("userId", user._id).eq("boardId", args.boardId),
+      )
+      .first();
+
+    if (existingStar) {
+      return existingStar;
+    }
+
+    // Create the star
+    const starId = await ctx.db.insert("userStars", {
+      userId: user._id,
+      boardId: args.boardId,
+      createdAt: Date.now(),
+    });
+
+    return await ctx.db.get(starId);
+  },
+});
+
+export const unstarBoard = mutation({
+  args: { boardId: v.id("boards") },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      throw new Error("Not authenticated");
+    }
+
+    const user = await ctx.db
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
+      .first();
+
+    if (!user) {
+      throw new Error("User not found");
+    }
+
+    // Find and delete the star
+    const existingStar = await ctx.db
+      .query("userStars")
+      .withIndex("userId_boardId", (q) =>
+        q.eq("userId", user._id).eq("boardId", args.boardId),
+      )
+      .first();
+
+    if (existingStar) {
+      await ctx.db.delete(existingStar._id);
+    }
+
+    return { success: true };
+  },
+});
+
+export const isBoardStarred = query({
+  args: { boardId: v.id("boards") },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      return false;
+    }
+
+    const user = await ctx.db
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
+      .first();
+
+    if (!user) {
+      return false;
+    }
+
+    const existingStar = await ctx.db
+      .query("userStars")
+      .withIndex("userId_boardId", (q) =>
+        q.eq("userId", user._id).eq("boardId", args.boardId),
+      )
+      .first();
+
+    return !!existingStar;
+  },
+});
+
+export const getStarredBoards = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      return [];
+    }
+
+    const user = await ctx.db
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
+      .first();
+
+    if (!user) {
+      return [];
+    }
+
+    // Get user's starred entries
+    const userStars = await ctx.db
+      .query("userStars")
+      .withIndex("userId", (q) => q.eq("userId", user._id))
+      .collect();
+
+    // Get the actual boards
+    const starredBoards = await Promise.all(
+      userStars.map(async (star) => {
+        const board = await ctx.db.get(star.boardId);
+        return board;
+      }),
+    );
+
+    // Filter out any deleted boards and sort by star creation date
+    return starredBoards
+      .filter((board): board is NonNullable<typeof board> => board !== null)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  },
+});
+
+export const getUserBoardsWithStarStatus = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      return { boards: [], starredBoardIds: [] };
+    }
+
+    const user = await ctx.db
+      .query("user")
+      .withIndex("email_name", (q) => q.eq("email", identity.email!))
+      .first();
+
+    if (!user) {
+      return { boards: [], starredBoardIds: [] };
+    }
+
+    // Get user's boards
+    const ownedBoards = await ctx.db
+      .query("boards")
+      .withIndex("ownerId", (q) => q.eq("ownerId", user._id))
+      .order("desc")
+      .collect();
+
+    // Get starred board IDs
+    const userStars = await ctx.db
+      .query("userStars")
+      .withIndex("userId", (q) => q.eq("userId", user._id))
+      .collect();
+
+    const starredBoardIds = userStars.map((star) => star.boardId);
+
+    return { boards: ownedBoards, starredBoardIds };
   },
 });

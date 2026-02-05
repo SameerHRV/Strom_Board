@@ -1,7 +1,7 @@
-import React from "react";
+import AuthLayout from "@/components/auth/auth-layout";
 
-const layout = () => {
-  return <div></div>;
+const Layout = ({ children }: Readonly<{ children: React.ReactNode }>) => {
+  return <AuthLayout>{children}</AuthLayout>;
 };
 
-export default layout;
+export default Layout;
