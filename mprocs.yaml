@@ -1,0 +1,10 @@
+procs:
+  nextjs:
+    cmd: ["bun", "run", "dev"]
+    env:
+      NODE_ENV: development
+
+  convex:
+    cmd: ["bun", "run", "convex", "dev"]
+    env:
+      NODE_ENV: development

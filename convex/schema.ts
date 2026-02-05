@@ -1,29 +1,16 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-
-// User schema for authentication and profiles
-export const users = defineTable({
-  email: v.string(),
-  name: v.optional(v.string()),
-  avatar: v.optional(v.string()),
-  clerkId: v.optional(v.string()), // For Clerk authentication
-  isActive: v.boolean(),
-  lastSeen: v.number(),
-  createdAt: v.number(),
-  updatedAt: v.number(),
-})
-  .index("email", ["email"])
-  .index("clerkId", ["clerkId"])
-  .index("lastSeen", ["lastSeen"]);
+import betterAuthSchema from "./betterAuth/schema";
 
 // Board schema for whiteboard instances
 export const boards = defineTable({
   title: v.string(),
   description: v.optional(v.string()),
-  ownerId: v.id("users"),
-  collaborators: v.array(v.id("users")),
+  ownerId: v.id("user"),
+  collaborators: v.array(v.id("user")),
   isPublic: v.boolean(),
   isTemplate: v.boolean(),
+  isStarred: v.optional(v.boolean()),
   thumbnail: v.optional(v.string()),
   settings: v.optional(
     v.object({
@@ -39,6 +26,16 @@ export const boards = defineTable({
   .index("collaborators", ["collaborators"])
   .index("isPublic", ["isPublic"])
   .index("isTemplate", ["isTemplate"]);
+
+// User starred boards - tracks which users have starred which boards
+export const userStars = defineTable({
+  userId: v.id("user"),
+  boardId: v.id("boards"),
+  createdAt: v.number(),
+})
+  .index("userId", ["userId"])
+  .index("boardId", ["boardId"])
+  .index("userId_boardId", ["userId", "boardId"]);
 
 // Board elements (sticky notes, drawings, text, etc.)
 export const boardElements = defineTable({
@@ -72,7 +69,7 @@ export const boardElements = defineTable({
       borderColor: v.string(),
     }),
   ),
-  createdBy: v.id("users"),
+  createdBy: v.id("user"),
   createdAt: v.number(),
   updatedAt: v.number(),
 })
@@ -82,7 +79,7 @@ export const boardElements = defineTable({
 
 // Real-time presence tracking for live collaboration
 export const presence = defineTable({
-  userId: v.id("users"),
+  userId: v.id("user"),
   boardId: v.id("boards"),
   cursor: v.optional(
     v.object({
@@ -110,7 +107,7 @@ export const presence = defineTable({
 export const comments = defineTable({
   boardId: v.id("boards"),
   elementId: v.optional(v.id("boardElements")),
-  userId: v.id("users"),
+  userId: v.id("user"),
   content: v.string(),
   parentId: v.optional(v.id("comments")),
   isResolved: v.boolean(),
@@ -126,7 +123,7 @@ export const comments = defineTable({
 // Board activity log for version history
 export const boardHistory = defineTable({
   boardId: v.id("boards"),
-  userId: v.id("users"),
+  userId: v.id("user"),
   action: v.union(
     v.literal("create"),
     v.literal("update"),
@@ -149,9 +146,9 @@ export const boardHistory = defineTable({
 // Board invitations and sharing
 export const invitations = defineTable({
   boardId: v.id("boards"),
-  invitedBy: v.id("users"),
+  invitedBy: v.id("user"),
   invitedEmail: v.string(),
-  invitedUserId: v.optional(v.id("users")),
+  invitedUserId: v.optional(v.id("user")),
   role: v.union(v.literal("viewer"), v.literal("editor"), v.literal("owner")),
   status: v.union(
     v.literal("pending"),
@@ -173,7 +170,7 @@ export const invitations = defineTable({
 export const attachments = defineTable({
   boardId: v.id("boards"),
   elementId: v.optional(v.id("boardElements")),
-  userId: v.id("users"),
+  userId: v.id("user"),
   fileName: v.string(),
   fileSize: v.number(),
   mimeType: v.string(),
@@ -194,7 +191,7 @@ export const templates = defineTable({
   thumbnail: v.string(),
   boardData: v.any(), // Complete board structure
   isPublic: v.boolean(),
-  createdBy: v.id("users"),
+  createdBy: v.id("user"),
   usageCount: v.number(),
   createdAt: v.number(),
   updatedAt: v.number(),
@@ -206,7 +203,7 @@ export const templates = defineTable({
 
 // User preferences and settings
 export const userPreferences = defineTable({
-  userId: v.id("users"),
+  userId: v.id("user"),
   theme: v.union(v.literal("light"), v.literal("dark"), v.literal("auto")),
   language: v.string(),
   notifications: v.object({
@@ -222,7 +219,7 @@ export const userPreferences = defineTable({
 
 // API rate limiting and analytics
 export const apiUsage = defineTable({
-  userId: v.id("users"),
+  userId: v.id("user"),
   endpoint: v.string(),
   method: v.string(),
   statusCode: v.number(),
@@ -234,8 +231,9 @@ export const apiUsage = defineTable({
   .index("endpoint", ["endpoint"]);
 
 export default defineSchema({
-  users,
+  ...betterAuthSchema.tables,
   boards,
+  userStars,
   boardElements,
   presence,
   comments,

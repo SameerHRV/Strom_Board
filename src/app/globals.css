@@ -184,7 +184,7 @@
 body {
   letter-spacing: var(--tracking-normal);
 }
-close @layer base {
+@layer base {
   * {
     @apply border-border outline-ring/50;
   }
